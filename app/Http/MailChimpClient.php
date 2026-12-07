@@ -19,6 +19,7 @@ class MailChimpClient
 {
     private const MC_GET_LIMIT = 1000;
     private const API_WRITE_TIMEOUT = 30; // seconds
+    private const API_LIST_MEMBERS_TIMEOUT = 60; // seconds, filtered list queries on large lists are slow
 
     /**
      * The Mailchimp client object
@@ -505,7 +506,7 @@ class MailChimpClient
             'offset' => $offset,
         ], $filterParams);
 
-        $get = $this->client->get("lists/{$this->listId}/members", $filterParams);
+        $get = $this->client->get("lists/{$this->listId}/members", $filterParams, self::API_LIST_MEMBERS_TIMEOUT);
 
         $this->validateResponseStatus('GET changed members', $get);
         $this->validateResponseContent('GET changed members', $get);
