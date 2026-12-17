@@ -411,6 +411,87 @@ class CrmToMailchimpSynchronizerTest extends TestCase
         $this->mcClientTesting->deleteSubscriber($email);
     }
 
+    /**
+     * Sync a member with the interests climate and energy, add the tag
+     * 'manual-test' in mailchimp, then sync the member again without energy.
+     *
+     * @return string[] the tags of the subscriber after the second sync
+     */
+    private function syncWithForeignTagAndRemovedInterest(): array
+    {
+        $revisionId = 127;
+
+        $email = Str::random() . '@mymail.com';
+        $member1 = $this->getMember($email);
+
+        $mockResponses = function () use ($revisionId, &$member1) {
+            $this->mockCrmResponse([
+                new Response(200, [], json_encode($revisionId)),
+                new Response(200, [], json_encode([
+                    $member1['id'] => $member1
+                ])),
+                new Response(200, [], json_encode([
+                    'status' => 'match',
+                    'matches' => [$member1],
+                    'ratings' => [$member1['id'] => 0]
+                ])),
+                new Response(200, [], json_encode([])),
+            ]);
+        };
+
+        $mockResponses();
+        $this->sync->syncAllChanges(1, 0);
+
+        $subscriberId = MailChimpClient::calculateSubscriberId($email);
+        $this->mcClientTesting->addTagsToSubscriber($subscriberId, ['manual-test']);
+
+        $tags = array_column($this->mcClientTesting->getSubscriberTags($subscriberId)['tags'], 'name');
+        $this->assertContains('manual-test', $tags);
+        $this->assertContains('energy', $tags);
+
+        $member1['interests'] = ['climate'];
+        $mockResponses();
+        $this->sync->syncAllChanges(1, 0);
+
+        $tags = array_column($this->mcClientTesting->getSubscriberTags($subscriberId)['tags'], 'name');
+
+        // cleanup
+        $this->mcClientTesting->deleteSubscriber($email);
+
+        return $tags;
+    }
+
+    public function testSyncAllChanges_preserveUnmanagedTags_enabled()
+    {
+        $config = new Config('test.managed-tags.yml');
+        $this->mcClientTesting->setManagedTags($config->getManagedTagsIfEnabled());
+
+        $tags = $this->syncWithForeignTagAndRemovedInterest();
+
+        $this->assertNotContains('energy', $tags);
+        $this->assertContains('manual-test', $tags);
+        $this->assertContains('climate', $tags);
+    }
+
+    public function testSyncAllChanges_preserveUnmanagedTags_disabled()
+    {
+        $tags = $this->syncWithForeignTagAndRemovedInterest();
+
+        $this->assertNotContains('energy', $tags);
+        $this->assertNotContains('manual-test', $tags);
+        $this->assertContains('climate', $tags);
+    }
+
+    public function testSyncAllChanges_preserveUnmanagedTags_caseInsensitive()
+    {
+        $this->mcClientTesting->setManagedTags(['ENERGY']);
+
+        $tags = $this->syncWithForeignTagAndRemovedInterest();
+
+        $this->assertNotContains('energy', $tags);
+        $this->assertContains('manual-test', $tags);
+    }
+
     public function testSyncAllChanges_resubscribe()
     {
         // precondition

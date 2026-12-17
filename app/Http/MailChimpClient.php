@@ -54,6 +54,14 @@ class MailChimpClient
     private $subscribers;
 
     /**
+     * Normalized names of the tags this client may remove from subscribers.
+     * null: remove every tag, that is not in the tags to set.
+     *
+     * @var string[]|null
+     */
+    private ?array $managedTags = null;
+
+    /**
      * @param string $api_key MailChimp api key
      *
      * @throws \Exception
@@ -338,29 +346,102 @@ class MailChimpClient
 
         $current = array_column($get['tags'], 'name');
 
-        $update = [];
-        foreach ($current as $currentTag) {
-            if (!in_array($currentTag, $new)) {
-                $update[] = (object)['name' => $currentTag, 'status' => 'inactive'];
-            }
-        }
-
-        foreach ($new as $newTag) {
-            // if we update a subscriber our $new array is two dimensional
-            // if we insert, the $new array simply contains the tags
-            if (is_array($newTag)) {
-                $newTag = $newTag['name'];
-            }
-            if (!in_array($newTag, $current)) {
-                $update[] = (object)['name' => $newTag, 'status' => 'active'];
-            }
-        }
+        $update = $this->calculateTagUpdates($current, $new);
 
         if (empty($update)) {
             return;
         }
 
         $this->postSubscriberTags($id, ['tags' => $update]);
+    }
+
+    /**
+     * Calculate which tags must be activated and which must be deactivated
+     *
+     * Tags in $current, that are not in $new are removed. If managed tags are
+     * set (see setManagedTags()), only managed tags are removed. Tags in $new,
+     * that are not in $current are added.
+     *
+     * @param string[] $current the tag names the subscriber has in mailchimp
+     * @param array $new the tags the subscriber should have. Either tag names
+     *                   or arrays with a 'name' key.
+     *
+     * @return object[] {name: string, status: 'active'|'inactive'}
+     */
+    public function calculateTagUpdates(array $current, array $new): array
+    {
+        // if we update a subscriber our $new array is two dimensional
+        // if we insert, the $new array simply contains the tags
+        $new = array_map(static function ($tag) {
+            return is_array($tag) ? $tag['name'] : $tag;
+        }, $new);
+
+        // mailchimp tags are case insensitive
+        $currentNormalized = array_map([self::class, 'normalizeTagName'], $current);
+        $newNormalized = array_map([self::class, 'normalizeTagName'], $new);
+
+        $update = [];
+        foreach ($current as $currentTag) {
+            if (in_array(self::normalizeTagName($currentTag), $newNormalized, true)) {
+                continue;
+            }
+            if (null !== $this->managedTags && !$this->isManagedTag($currentTag)) {
+                continue;
+            }
+            $update[] = (object)['name' => $currentTag, 'status' => 'inactive'];
+        }
+
+        foreach ($new as $newTag) {
+            if (!in_array(self::normalizeTagName($newTag), $currentNormalized, true)) {
+                $update[] = (object)['name' => $newTag, 'status' => 'active'];
+            }
+        }
+
+        return $update;
+    }
+
+    /**
+     * Restrict the removal of tags to the given managed tags.
+     *
+     * @param string[]|null $tags the tags this service may remove. null: remove
+     *                            all tags not calculated by this service.
+     */
+    public function setManagedTags(?array $tags): void
+    {
+        if (null === $tags) {
+            $this->managedTags = null;
+
+            return;
+        }
+
+        $this->managedTags = array_values(array_unique(array_map(
+            [self::class, 'normalizeTagName'],
+            $tags
+        )));
+    }
+
+    /**
+     * True, if the given tag is in the managed tags (case insensitive)
+     *
+     * @param string $tag
+     *
+     * @return bool
+     */
+    private function isManagedTag(string $tag): bool
+    {
+        return in_array(self::normalizeTagName($tag), $this->managedTags ?? [], true);
+    }
+
+    /**
+     * Normalize tag name for comparison (Mailchimp tags are case insensitive)
+     *
+     * @param string $tag
+     *
+     * @return string
+     */
+    public static function normalizeTagName(string $tag): string
+    {
+        return mb_strtolower(trim($tag));
     }
 
     /**

@@ -14,6 +14,20 @@ mailchimp:
   listId: 6f33e28fa3
   syncAll: false
   ignoreSubscribeThroughMailchimp: true
+  # Optional. If enabled, the service only removes tags listed in managedTags.
+  # All other tags (set manually, by Mailchimp automations or by website forms)
+  # are preserved. If missing or disabled, every tag not calculated by the
+  # service is removed on each sync. Tag names are compared case insensitive.
+  # List every tag the service sets: the tag fields, the language tags, the
+  # newtag and the values of the autotag fields (interests, group names).
+  #preserveUnmanagedTags:
+  #  enabled: true
+  #  managedTags:
+  #    - member
+  #    - donor
+  #    - Deutsch
+  #    - Française
+  #    - New
 
 mailchimpToCrm:
   interestsToSync: #order corresponds to language order in config

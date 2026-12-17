@@ -5,6 +5,7 @@ namespace App\Synchronizer;
 
 
 use App\Exceptions\ConfigException;
+use App\Http\MailChimpClient;
 use App\Synchronizer\Mapper\FieldMapFacade;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
@@ -189,6 +190,118 @@ class Config
     }
 
     /**
+     * Return bool that indicates if tags that are not listed in the managed
+     * tags should be preserved (instead of being removed on every sync)
+     *
+     * @return bool
+     */
+    public function isPreserveUnmanagedTagsEnabled(): bool
+    {
+        $section = $this->mailchimp['preserveUnmanagedTags'] ?? null;
+
+        if (!is_array($section) || !array_key_exists('enabled', $section)) {
+            return false;
+        }
+
+        return filter_var($section['enabled'], FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
+     * Return the tags that are managed by this service, i.e. the only tags
+     * this service may remove from a subscriber, if preserveUnmanagedTags
+     * is enabled.
+     *
+     * @return string[]
+     *
+     * @throws ConfigException
+     */
+    public function getManagedTags(): array
+    {
+        $tags = $this->mailchimp['preserveUnmanagedTags']['managedTags'] ?? null;
+
+        if (!is_array($tags) || empty($tags)) {
+            throw new ConfigException("'mailchimp.preserveUnmanagedTags.managedTags' must be a non empty list.");
+        }
+
+        foreach ($tags as $tag) {
+            if (!is_string($tag) || trim($tag) === '') {
+                throw new ConfigException("'mailchimp.preserveUnmanagedTags.managedTags' must only contain non empty strings.");
+            }
+        }
+
+        return array_values($tags);
+    }
+
+    /**
+     * Return the managed tags if preserveUnmanagedTags is enabled, else null
+     * (meaning: all tags not calculated by this service are removed).
+     *
+     * @return string[]|null
+     *
+     * @throws ConfigException
+     */
+    public function getManagedTagsIfEnabled(): ?array
+    {
+        return $this->isPreserveUnmanagedTagsEnabled() ? $this->getManagedTags() : null;
+    }
+
+    /**
+     * Validate the managed tags, if preserveUnmanagedTags is enabled.
+     *
+     * @throws ConfigException
+     */
+    public function validateManagedTags(): void
+    {
+        $this->getManagedTagsIfEnabled();
+    }
+
+    /**
+     * Return the tags this service sets from the config (tag fields, language
+     * tags, newtag), that are missing in the managed tags. Such tags are set
+     * but never removed. Returns an empty array, if preserveUnmanagedTags is
+     * disabled.
+     *
+     * Tags from autotag fields can't be determined from the config and are
+     * therefore not checked.
+     *
+     * @return string[]
+     *
+     * @throws ConfigException
+     */
+    public function getUnmanagedConfiguredTags(): array
+    {
+        $managed = $this->getManagedTagsIfEnabled();
+        if (null === $managed) {
+            return [];
+        }
+
+        $configured = [];
+        foreach ((array)$this->fields as $field) {
+            if (
+                ($field['type'] ?? null) === FieldMapFacade::TYPE_TAG
+                && !empty($field['mailchimpTagName'])
+            ) {
+                $configured[] = $field['mailchimpTagName'];
+            }
+        }
+
+        if (!empty($this->mailchimpToCrm['newtag'])) {
+            $configured[] = $this->mailchimpToCrm['newtag'];
+        }
+
+        $managedNormalized = array_map([MailChimpClient::class, 'normalizeTagName'], $managed);
+
+        $missing = [];
+        foreach (array_unique($configured) as $tag) {
+            if (!in_array(MailChimpClient::normalizeTagName($tag), $managedNormalized, true)) {
+                $missing[] = $tag;
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
      * Return the default list id in Mailchimp
      *
      * @return string the list id
@@ -304,7 +417,8 @@ class Config
             'getFieldMaps',
             'getMailchimpCredentials',
             'getMailchimpKeyOfCrmId',
-            'getMailchimpListId'
+            'getMailchimpListId',
+            'validateManagedTags',
         ];
 
         $this->errors = [];

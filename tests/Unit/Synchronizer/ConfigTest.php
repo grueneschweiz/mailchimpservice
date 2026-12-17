@@ -3,6 +3,7 @@
 namespace App\Synchronizer;
 
 
+use App\Exceptions\ConfigException;
 use App\Synchronizer\Mapper\FieldMapFacade;
 use Tests\TestCase;
 
@@ -112,5 +113,82 @@ class ConfigTest extends TestCase
         $prop->setValue($this->config, $mailchimpToCrm);
 
         $this->assertEquals(['FNAME', 'LNAME'], $this->config->getRequiredMergeFieldsForSync());
+    }
+
+    private function setPreserveUnmanagedTags(Config $config, $value): void
+    {
+        $reflection = new \ReflectionObject($config);
+        $prop = $reflection->getProperty('mailchimp');
+        $prop->setAccessible(true);
+        $mailchimp = $prop->getValue($config);
+        $mailchimp['preserveUnmanagedTags'] = $value;
+        $prop->setValue($config, $mailchimp);
+    }
+
+    public function testPreserveUnmanagedTags_missing(): void
+    {
+        $this->assertFalse($this->config->isPreserveUnmanagedTagsEnabled());
+        $this->assertNull($this->config->getManagedTagsIfEnabled());
+        $this->assertEquals([], $this->config->getUnmanagedConfiguredTags());
+    }
+
+    public function testPreserveUnmanagedTags_disabled_noValidation(): void
+    {
+        $this->setPreserveUnmanagedTags($this->config, ['enabled' => false, 'managedTags' => []]);
+
+        $this->assertFalse($this->config->isPreserveUnmanagedTagsEnabled());
+        $this->assertNull($this->config->getManagedTagsIfEnabled());
+        $this->assertTrue($this->config->isValid());
+    }
+
+    public function testPreserveUnmanagedTags_enabled(): void
+    {
+        $config = new Config('test.managed-tags.yml');
+
+        $this->assertTrue($config->isPreserveUnmanagedTagsEnabled());
+        $this->assertContains('member', $config->getManagedTags());
+        $this->assertContains('BE', $config->getManagedTagsIfEnabled());
+        $this->assertTrue($config->isValid());
+        $this->assertEquals([], $config->getUnmanagedConfiguredTags());
+    }
+
+    public function testPreserveUnmanagedTags_enabled_missingList(): void
+    {
+        $this->setPreserveUnmanagedTags($this->config, ['enabled' => true]);
+
+        $this->assertFalse($this->config->isValid());
+        $this->expectException(ConfigException::class);
+        $this->config->getManagedTags();
+    }
+
+    public function testPreserveUnmanagedTags_enabled_emptyList(): void
+    {
+        $this->setPreserveUnmanagedTags($this->config, ['enabled' => true, 'managedTags' => []]);
+
+        $this->assertFalse($this->config->isValid());
+        $this->expectException(ConfigException::class);
+        $this->config->getManagedTags();
+    }
+
+    public function testPreserveUnmanagedTags_enabled_emptyString(): void
+    {
+        $this->setPreserveUnmanagedTags($this->config, ['enabled' => true, 'managedTags' => ['member', ' ']]);
+
+        $this->assertFalse($this->config->isValid());
+        $this->expectException(ConfigException::class);
+        $this->config->getManagedTags();
+    }
+
+    public function testGetUnmanagedConfiguredTags(): void
+    {
+        $this->setPreserveUnmanagedTags($this->config, [
+            'enabled' => true,
+            'managedTags' => ['MEMBER', 'deutsch', 'Française', 'journalist'],
+        ]);
+
+        $this->assertEqualsCanonicalizing(
+            ['Italiano', 'donor', 'New'],
+            $this->config->getUnmanagedConfiguredTags()
+        );
     }
 }

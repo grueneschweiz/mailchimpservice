@@ -105,6 +105,7 @@ class CrmToMailchimpSynchronizer
         
         $mcCred = $this->config->getMailchimpCredentials();
         $this->mailchimpClient = new MailChimpClient($mcCred['apikey'], $this->config->getMailchimpListId());
+        $this->mailchimpClient->setManagedTags($this->config->getManagedTagsIfEnabled());
         
         $this->filter = new Filter($this->config->getFieldMaps(), $this->config->getSyncAll());
         $this->mapper = new Mapper($this->config->getFieldMaps());
@@ -149,6 +150,7 @@ class CrmToMailchimpSynchronizer
         
         if (0 === $offset) {
             $this->log('info', 'Starting to sync from crm into mailchimp.');
+            $this->warnAboutUnmanagedConfiguredTags();
     
             // First, try to resume an existing open revision
             $currentRevision = $this->openNewRevision($all);
@@ -497,6 +499,20 @@ class CrmToMailchimpSynchronizer
             ->count();
     }
     
+    /**
+     * Log a warning for every tag set by this service, that is missing in the
+     * managed tags (if preserveUnmanagedTags is enabled). Such tags are added
+     * but never removed.
+     *
+     * @throws \App\Exceptions\ConfigException
+     */
+    private function warnAboutUnmanagedConfiguredTags(): void
+    {
+        foreach ($this->config->getUnmanagedConfiguredTags() as $tag) {
+            $this->log('warning', "Tag \"$tag\" is set, but never removed, because it is missing in mailchimp.preserveUnmanagedTags.managedTags.");
+        }
+    }
+
     private function logRecord(string $method, string $email, string $message): void
     {
         $email = strtolower(trim($email));

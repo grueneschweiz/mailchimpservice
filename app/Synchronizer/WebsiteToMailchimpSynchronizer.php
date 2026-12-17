@@ -58,6 +58,7 @@ class WebsiteToMailchimpSynchronizer
 
         $mcCred = $this->config->getMailchimpCredentials();
         $this->mailchimpClient = new MailChimpClient($mcCred['apikey'], $this->config->getMailchimpListId());
+        $this->mailchimpClient->setManagedTags($this->config->getManagedTagsIfEnabled());
 
         $this->filter = new Filter($this->config->getFieldMaps(), $this->config->getSyncAll());
         $this->mapper = new Mapper($this->config->getFieldMaps());

@@ -67,6 +67,7 @@ abstract class MailchimpToCrmSynchronizer
         $this->crmClient = new CrmClient($crmCred['clientId'], $crmCred['clientSecret'], $crmCred['url']);
 
         $this->mcClient = new MailChimpClient($this->config->getMailchimpCredentials()['apikey'], $this->config->getMailchimpListId());
+        $this->mcClient->setManagedTags($this->config->getManagedTagsIfEnabled());
         $this->initializeMapper();
     }
 

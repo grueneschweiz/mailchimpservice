@@ -90,6 +90,44 @@ class WebsiteToMailchimpSynchronizerTest extends TestCase
         $this->assertEquals(strtolower($websiteData['email1']), $result['email_address']);
     }
 
+    public function testSyncSingle_preserveUnmanagedTags_existingSubscriber()
+    {
+        $mailchimpClient = new \ReflectionProperty($this->sync, 'mailchimpClient');
+        $mailchimpClient->setAccessible(true);
+        /** @var MailChimpClient $mcClient */
+        $mcClient = $mailchimpClient->getValue($this->sync);
+        $mcClient->setManagedTags((new Config('test.managed-tags.yml'))->getManagedTagsIfEnabled());
+
+        $email = Str::random() . '@mymail.com';
+        $websiteData = [
+            'email1' => $email,
+            'firstName' => 'John',
+            'lastName' => 'Doe',
+            'gender' => 'm',
+            'newsletterCountryD' => 'yes',
+        ];
+
+        // existing subscriber with a foreign and a managed tag
+        $result = $this->sync->syncSingle($websiteData);
+        $subscriberId = $result['id'];
+        $mcClient->addTagsToSubscriber($subscriberId, ['manual-test', 'member']);
+
+        // website form submitted again
+        $websiteData['notesCountry'] = 'website-note-test';
+        $this->sync->syncSingle($websiteData);
+
+        // mailchimp tags are case insensitive. it reuses the spelling of existing tags in the audience
+        $tags = array_map('mb_strtolower', array_column($mcClient->getSubscriberTags($subscriberId)['tags'], 'name'));
+
+        // cleanup
+        $mcClient->deleteSubscriber($email);
+
+        $this->assertContains('manual-test', $tags);
+        $this->assertContains('new', $tags);
+        $this->assertContains('website-note-test', $tags);
+        $this->assertNotContains('member', $tags);
+    }
+
     public function testSyncSingleWithMissingEmail()
     {
         // Define test data with missing email

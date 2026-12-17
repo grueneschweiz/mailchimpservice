@@ -40,6 +40,19 @@ and start contributing 😍.
 
 - Add dependency using composer: `docker compose run app composer require DEPENDENCY`
 
+### Preserve unmanaged tags
+By default, every sync to Mailchimp removes all tags of a contact that the service did not calculate itself
+(including tags set by hand, by Mailchimp automations or by website forms). Set
+`mailchimp.preserveUnmanagedTags.enabled: true` and list the tags the service may remove in
+`mailchimp.preserveUnmanagedTags.managedTags` to remove only those tags (see `config/example.com.yml`).
+
+- The list must contain every tag the service sets: tag fields, language tags, `mailchimpToCrm.newtag` and the
+  values of autotag fields (e.g. interests and first level group names). A tag missing in the list is still added,
+  but never removed. The sync to Mailchimp logs a warning for missing tag fields, language tags and the newtag.
+  Values of autotag fields can't be checked.
+- Tag names are compared case insensitive.
+- Custom tags must not have the name of a managed tag, else they will be removed.
+
 ### Testing
 In the main folder run `php vendor/phpunit/phpunit/phpunit tests` to run the tests locally. Or let it run in the container:
 ```bash
