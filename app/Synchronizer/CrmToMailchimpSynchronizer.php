@@ -33,6 +33,10 @@ class CrmToMailchimpSynchronizer
     private const LOCK_BASE_FOLDER_NAME = 'locks';
     private const MAX_LOCK_TIME = 15 * 60; // 15 minutes
     private const MAX_ONGOING_REVISION_AGE_BEFORE_FULL_SYNC = '-7 days';
+    // Seconds to wait before retrying a single CRM request that failed with a
+    // transient error (5xx, network). Deliberately few: if the CRM is really
+    // down or overloaded, the run stops and the next scheduled run resumes.
+    private const CRM_REQUEST_RETRY_DELAYS = [10, 60];
     
     /**
      * @var Config
@@ -101,7 +105,13 @@ class CrmToMailchimpSynchronizer
         $this->configName = $configFileName;
         
         $crmCred = $this->config->getCrmCredentials();
-        $this->crmClient = new CrmClient((int)$crmCred['clientId'], $crmCred['clientSecret'], $crmCred['url']);
+        $this->crmClient = new CrmClient(
+            (int)$crmCred['clientId'],
+            $crmCred['clientSecret'],
+            $crmCred['url'],
+            self::CRM_REQUEST_RETRY_DELAYS,
+            fn(string $message) => $this->log('warning', $message)
+        );
         
         $mcCred = $this->config->getMailchimpCredentials();
         $this->mailchimpClient = new MailChimpClient($mcCred['apikey'], $this->config->getMailchimpListId());

@@ -6,7 +6,11 @@ namespace App\Http\Controllers\RestApi;
 use App\Http\CrmClient;
 use App\OAuthClient;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -196,6 +200,148 @@ class CrmClientTest extends TestCase
         
         $this->assertEquals($t, $token->getValue($this->client));
         $this->assertEquals($t, OAuthClient::find($id)->token);
+    }
+    
+    /**
+     * Like mockResponse(), but with the client's own handler stack, so the
+     * retry middleware is active. Waits 0s between retries.
+     */
+    private function mockResponseWithRetries(array $responses, array $retryDelays = [0, 0]): MockHandler
+    {
+        $ref = new \ReflectionObject($this->client);
+        
+        $delays = $ref->getProperty('retryDelays');
+        $delays->setAccessible(true);
+        $delays->setValue($this->client, $retryDelays);
+        
+        $logger = $ref->getProperty('retryLogger');
+        $logger->setAccessible(true);
+        $logger->setValue($this->client, function (string $message) {
+            $this->retryLog[] = $message;
+        });
+        
+        $mock = new MockHandler($responses);
+        $createHandlerStack = new \ReflectionMethod(CrmClient::class, 'createHandlerStack');
+        $createHandlerStack->setAccessible(true);
+        
+        $guzzle = $ref->getProperty('guzzle');
+        $guzzle->setAccessible(true);
+        $guzzle->setValue($this->client, new Client(['handler' => $createHandlerStack->invoke($this->client, $mock)]));
+        
+        return $mock;
+    }
+    
+    /** @var string[] */
+    private $retryLog = [];
+    
+    public function testRetrySucceedsAfterServerError()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(500),
+            new Response(200, [], json_encode(1234)),
+        ]);
+        
+        $get = $this->client->get('/api/v1/revision');
+        
+        $this->assertEquals(200, $get->getStatusCode());
+        $this->assertCount(0, $mock);
+        $this->assertCount(1, $this->retryLog);
+        $this->assertStringContainsString('status 500', $this->retryLog[0]);
+    }
+    
+    public function testRetrySucceedsAfterNetworkError()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new ConnectException('Connection refused', new Request('GET', '/api/v1/revision')),
+            new Response(200, [], json_encode(1234)),
+        ]);
+        
+        $get = $this->client->get('/api/v1/revision');
+        
+        $this->assertEquals(200, $get->getStatusCode());
+        $this->assertCount(0, $mock);
+    }
+    
+    public function testRetryGivesUpAfterLastDelay()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(500),
+            new Response(503),
+            new Response(502),
+            new Response(200),
+        ]);
+        
+        try {
+            $this->client->get('/api/v1/revision');
+            $this->fail('Expected ServerException');
+        } catch (ServerException $e) {
+            $this->assertEquals(502, $e->getResponse()->getStatusCode());
+        }
+        
+        $this->assertCount(1, $mock); // initial request + 2 retries
+        $this->assertCount(2, $this->retryLog);
+    }
+    
+    public function testNoRetryOnClientError()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(404),
+            new Response(200),
+        ]);
+        
+        $this->expectException(ClientException::class);
+        
+        try {
+            $this->client->get('/api/v1/member/1');
+        } finally {
+            $this->assertCount(1, $mock);
+            $this->assertCount(0, $this->retryLog);
+        }
+    }
+    
+    public function testNoRetryOnPostThatWrites()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(500),
+            new Response(201, [], json_encode(1234)),
+        ]);
+        
+        $this->expectException(ServerException::class);
+        
+        try {
+            $this->client->post('/api/v1/member', ['email1' => ['value' => 'a@example.com']]);
+        } finally {
+            $this->assertCount(1, $mock);
+        }
+    }
+    
+    public function testRetryOnPostMatch()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(500),
+            new Response(200, [], json_encode(['status' => 'no_match'])),
+        ]);
+        
+        $post = $this->client->post('member/match', ['email1' => ['value' => 'a@example.com']]);
+        
+        $this->assertEquals(200, $post->getStatusCode());
+        $this->assertCount(0, $mock);
+    }
+    
+    public function testNoRetryByDefault()
+    {
+        $mock = $this->mockResponseWithRetries([
+            new Response(500),
+            new Response(200),
+        ], []);
+        
+        $this->expectException(ServerException::class);
+        
+        try {
+            $this->client->get('/api/v1/revision');
+        } finally {
+            $this->assertCount(1, $mock);
+        }
     }
     
     public function testForceSSL()
